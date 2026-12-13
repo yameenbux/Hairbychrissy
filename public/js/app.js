@@ -18,6 +18,7 @@ import { createCoverflow } from './coverflow.js';
 import { createReveal } from './reveal.js';
 import { createTiltCard } from './tiltcard.js';
 import { createScrollRail } from './scrollrail.js';
+import { createShop, createOrderPage } from './shop.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1399,6 +1400,20 @@ async function init() {
 
   renderStatic();
   bindChrome();
+
+  /*
+   * The shop and its receipt page. Both live in shop.js rather than here —
+   * a basket, a checkout and an order lookup are a different job from the
+   * booking calendar, and bolting them onto this file would have made the
+   * longest module in the project longer still.
+   */
+  const page = document.body.dataset.page;
+  if (page === 'shop') {
+    createShop({ site: state.site, live: state.live, api, photos: state.site.photos || [] });
+  }
+  if (page === 'order') {
+    await createOrderPage({ api, live: state.live });
+  }
 
   // The booking flow lives on its own page now, so the home page has none of
   // this. Everything below is skipped rather than crashed through.

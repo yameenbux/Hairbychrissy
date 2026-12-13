@@ -65,30 +65,125 @@
 
 <!-- =============================================================== SHOP -->
 <!--
-  A holding page, and deliberately a plain one.
-  
-  There is no "be first to know" form here on purpose: the newsletter sign-up
-  is not connected to anything yet, so a second copy of it would be a dead end
-  dressed up as a feature — somebody types their address, gets a thank-you and
-  is on no list at all. Instagram is real and the booking page is real, so
-  those are what it offers.
+  Two states, and the page ships in the closed one.
+
+  #shopClosed is visible in the markup and #shopRoot is not, so a browser that
+  never runs the script — or an API that cannot be reached — shows a holding
+  page rather than an empty shelf or, worse, a checkout that goes nowhere. The
+  script swaps them only once it has a live API, a postage figure and at least
+  one priced, in-stock product to sell.
 -->
 <section class="band band-lean" id="shop">
   <div class="shell">
+
     <div class="care-head reveal">
       <div>
         <span class="label">The shop</span>
-        <h2 class="display-sm">Coming soon</h2>
+        <h2 class="display-sm">Her own brush</h2>
       </div>
-      <p class="care-intro">Chrissy's own aftercare products — the sulphate-free things she actually uses on your hair, rather than a shelf of other people's brands. Postage available.</p>
+      <p class="care-intro">Boar bristle through nylon pins on a cushioned pad, in her nude and gold. Two sizes. Posted anywhere in the UK.</p>
     </div>
-    <div class="soon reveal">
+
+    <!-- ------------------------------------------------------- shut -->
+    <div class="soon reveal" id="shopClosed">
       <p>It is not open yet. Until it is, she will tell you exactly what to use and where to get it at your appointment — and the <a class="link-underline" href="./aftercare.html">aftercare guide</a> covers what to look for.</p>
       <div class="soon-actions">
         <a class="btn btn-cta" href="./book.html">Book your slot</a>
         <a class="link-underline" id="shopIg" href="https://www.instagram.com/hairbychrissy_x" target="_blank" rel="noopener">Follow for the launch</a>
       </div>
     </div>
+
+    <!-- ------------------------------------------------------- open -->
+    <div id="shopRoot" hidden>
+
+      <div class="shop-grid" id="shopGrid"></div>
+
+      <div class="shop-checkout" id="shopBasket" hidden>
+
+        <form class="shop-details" id="orderForm" novalidate>
+          <h3 class="shop-sub">Where it is going</h3>
+
+          <div class="field">
+            <label for="oName">Full name</label>
+            <input class="input" id="oName" name="name" autocomplete="name" autocapitalize="words" required>
+          </div>
+
+          <div class="field">
+            <label for="oEmail">Email</label>
+            <input class="input" id="oEmail" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+            <span class="hint">Your receipt goes here.</span>
+          </div>
+
+          <div class="field">
+            <label for="oPhone">Phone <span class="muted">(optional)</span></label>
+            <input class="input" id="oPhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" autocapitalize="off" placeholder="07…">
+            <span class="hint">Only used if there is a problem with the parcel.</span>
+          </div>
+
+          <div class="field">
+            <label for="oLine1">Address</label>
+            <input class="input" id="oLine1" name="line1" autocomplete="address-line1" required>
+          </div>
+
+          <div class="field">
+            <label for="oLine2">Address line 2 <span class="muted">(optional)</span></label>
+            <input class="input" id="oLine2" name="line2" autocomplete="address-line2">
+          </div>
+
+          <div class="shop-pair">
+            <div class="field">
+              <label for="oCity">Town or city</label>
+              <input class="input" id="oCity" name="city" autocomplete="address-level2" required>
+            </div>
+            <div class="field">
+              <label for="oPostcode">Postcode</label>
+              <input class="input" id="oPostcode" name="postcode" autocomplete="postal-code" autocapitalize="characters" autocorrect="off" spellcheck="false" required>
+            </div>
+          </div>
+
+          <!--
+            How it gets posted. The rows are written in by the script from the
+            services she has priced, so this is an empty fieldset until there
+            is something to choose between. It deliberately reuses the booking
+            page's .pay-option card rather than a second radio style, and is
+            NOT a .field: that class uppercases everything inside its label,
+            which would shout a whole sentence of delivery note.
+          -->
+          <fieldset class="post-choice" id="postChoice">
+            <legend class="label label-plain post-legend">How would you like it posted?</legend>
+            <div class="pay-options" id="postOptions"></div>
+          </fieldset>
+
+          <div class="field">
+            <label for="oNotes">Anything else <span class="muted">(optional)</span></label>
+            <textarea class="textarea" id="oNotes" name="notes" rows="2"></textarea>
+          </div>
+
+          <p class="notice" id="shopNotice" role="status" hidden></p>
+
+          <button class="btn btn-cta shop-pay" type="submit">Pay by card</button>
+          <p class="small muted shop-fineprint">You will be taken to Stripe to pay. Card details are never typed into this site.</p>
+        </form>
+
+        <aside class="summary shop-summary" aria-label="Your basket">
+          <h3>Your basket</h3>
+          <ul class="bk-lines" id="basketLines"></ul>
+          <dl>
+            <dt>Items</dt>
+            <dd id="basketGoods"></dd>
+            <dt id="basketPostageLabel"></dt>
+            <dd id="basketPostage"></dd>
+          </dl>
+          <dl class="total">
+            <dt>Total</dt>
+            <dd id="basketTotal"></dd>
+          </dl>
+          <p class="small muted" id="shopTerms"></p>
+        </aside>
+
+      </div>
+    </div>
+
   </div>
 </section>
 

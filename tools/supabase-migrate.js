@@ -31,10 +31,14 @@ if (!fs.existsSync(DB_PATH)) {
 
 const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
 const bookings = db.bookings || [];
+const orders = db.orders || [];
 
+// Must match STATE_KEYS in lib/store.js, or a migrated project comes up
+// missing whatever this list forgot.
 const STATE_KEYS = [
   'version', 'services', 'workingHours', 'rules', 'blockedDates',
   'counter', 'notifications', 'vapid', 'dayAheadSentFor',
+  'products', 'shop', 'orderCounter',
 ];
 const state = Object.fromEntries(STATE_KEYS.filter((k) => k in db).map((k) => [k, db[k]]));
 
@@ -53,6 +57,7 @@ console.log('');
 console.log(`  from      ${DB_PATH}`);
 console.log(`  to        ${process.env.SUPABASE_URL}`);
 console.log(`  bookings  ${bookings.length}`);
+console.log(`  orders    ${orders.length}`);
 console.log(`  photos    ${photos.length}`);
 console.log(`  settings  ${Object.keys(state).length} keys${state.vapid ? ' (including the push keys)' : ''}`);
 console.log('');
@@ -103,6 +108,25 @@ if (bookings.length) {
     const batch = bookings.slice(i, i + SIZE);
     await sb.upsert('hbc_bookings', batch.map(row));
     console.log(`  bookings  ${Math.min(i + SIZE, bookings.length)}/${bookings.length}`);
+  }
+}
+
+if (orders.length) {
+  const SIZE = 100;
+  for (let i = 0; i < orders.length; i += SIZE) {
+    const batch = orders.slice(i, i + SIZE);
+    await sb.upsert('hbc_orders', batch.map((o) => ({
+      id: o.id,
+      ref: o.ref,
+      status: o.status,
+      payment_status: o.paymentStatus,
+      total: o.total,
+      client_name: o.client?.name ?? null,
+      placed_at: o.createdAt ?? null,
+      data: o,
+      updated_at: new Date().toISOString(),
+    })));
+    console.log(`  orders    ${Math.min(i + SIZE, orders.length)}/${orders.length}`);
   }
 }
 

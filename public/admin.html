@@ -32,6 +32,7 @@
       <a href="#" data-view="hours">My hours</a>
       <a href="#" data-view="time-off">Time off</a>
       <a href="#" data-view="services">Services</a>
+      <a href="#" data-view="shop">Shop</a>
       <a href="#" data-view="alerts">Alerts</a>
       <a href="#" data-view="settings">Settings</a>
       <a href="#" id="logoutBtn">Sign out</a>
@@ -279,6 +280,56 @@
         <button class="btn" type="button" id="servicesSave">Save price list</button>
         <button class="btn" type="button" id="serviceAdd">Add a service</button>
         <button class="btn btn-outline" type="button" id="servicesReset">Undo changes</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ----------------------------------------------------------- SHOP -->
+  <!--
+    Three things in one view because they are one job: what is in the boxes,
+    what it costs to post, and what has been ordered.
+
+    A product is only on sale when all three of price, stock and the Live
+    switch say so. Leaving the price box EMPTY is how something stays off
+    sale — it is not the same as a price of nothing.
+  -->
+  <section class="band-tight view" data-view="shop" hidden>
+    <div class="shell">
+      <div class="section-head">
+        <span class="label label-muted">The shop</span>
+        <h1 class="display-sm">Stock &amp; orders.</h1>
+        <p class="lede" style="margin-top:16px">A product shows on the site once it has a price, at least one in stock, and Live switched on. Leave the price empty to keep something off sale.</p>
+      </div>
+
+      <div class="notice" id="shopStateMsg" style="margin-bottom:32px"></div>
+
+      <h2 class="label label-muted" style="margin-bottom:16px">Orders</h2>
+      <div id="orderRows"></div>
+      <div class="notice" id="ordersMsg" hidden style="margin-top:24px"></div>
+
+      <h2 class="label label-muted" style="margin:48px 0 16px">What you are selling</h2>
+      <div id="productRows"></div>
+      <div class="notice" id="productsMsg" hidden style="margin-top:24px"></div>
+      <div class="row" style="margin-top:24px">
+        <button class="btn" type="button" id="productsSave">Save stock &amp; prices</button>
+        <button class="btn btn-outline" type="button" id="productsReset">Undo changes</button>
+      </div>
+
+      <h2 class="label label-muted" style="margin:48px 0 16px">Postage</h2>
+      <div id="postRows"></div>
+      <p class="hint" style="margin-top:16px">Leave a price empty to stop offering that service. 0 means free delivery. With none of them priced, the shop is shut.</p>
+
+      <h2 class="label label-muted" style="margin:48px 0 16px">Dispatch &amp; returns</h2>
+      <div class="panel">
+        <div class="stack-grid">
+          <div class="field wide"><label for="shDispatch">Dispatch note</label><input class="input" id="shDispatch"></div>
+          <div class="field"><label for="shReturnsDays">Returns window (days)</label><input class="input" id="shReturnsDays" type="number" min="14" max="365" step="1"><span class="hint">UK law requires at least 14.</span></div>
+          <div class="field wide"><label for="shReturnsNote">Returns note</label><input class="input" id="shReturnsNote"></div>
+        </div>
+        <div class="notice" id="shopMsg" hidden style="margin-top:24px"></div>
+        <div class="row" style="margin-top:24px">
+          <button class="btn" type="button" id="shopSave">Save postage, dispatch &amp; returns</button>
+        </div>
       </div>
     </div>
   </section>

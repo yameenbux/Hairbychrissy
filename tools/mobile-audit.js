@@ -30,7 +30,11 @@ for (const f of [PIXEL, PIXEL2]) {
     'base64',
   ));
 }
-const EXE = process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+const EXE = process.env.CHROMIUM_PATH
+  // The pinned build moved when the toolchain was rebuilt and every audit
+  // died on a missing executable. This path is the stable alias the image
+  // keeps pointed at whichever Chromium is installed.
+  || '/opt/pw-browsers/chromium';
 
 // Real handsets, smallest first. The SE is the one that finds the bugs.
 const DEVICES = [
@@ -222,12 +226,45 @@ async function scan(page, label, results) {
       }
     }
 
+    /*
+     * The shop, with something actually in the basket.
+     *
+     * An empty shop page is half a page: the quantity steppers and the whole
+     * delivery form only exist once something has been added, and those are
+     * the controls a thumb has the most trouble with. Scanning the catalogue
+     * alone would have passed a checkout nobody could use.
+     */
+    await page.goto(`${BASE}/shop.html`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1400);
+    await scan(page, 'shop', results);
+    const add = page.locator('.prod-add:visible').first();
+    if (await add.count() && await add.isEnabled()) {
+      await add.click();
+      await page.waitForTimeout(500);
+      await scan(page, 'shop with basket', results);
+    }
+
     await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(600);
     await scan(page, 'admin login', results);
     await page.fill('#pw','chrissy');
     await page.locator('#loginForm button[type=submit]').click();
-    await page.waitForTimeout(1500);
+    /*
+     * Wait for the signed-in dashboard, not for a stopwatch.
+     *
+     * This was a flat 1500ms, and on a loaded machine the dashboard had not
+     * finished loading its state by then — so the menu button was still
+     * hidden, the audit could not open the drawer, and it reported My hours,
+     * Services and Alerts as unreachable on a phone where all three are one
+     * tap away. Three invented bugs, in the section of the report a stylist
+     * would act on. Wait for the thing itself.
+     */
+    await page.locator('#adminNav').waitFor({ state: 'attached', timeout: 20000 });
+    await page.waitForFunction(
+      () => !document.querySelector('#adminNav').hidden,
+      null, { timeout: 20000 },
+    ).catch(() => {});
+    await page.waitForTimeout(600);
     await scan(page, 'admin today', results);
     for (const v of ['hours','services','alerts']) {
       const link = page.locator(`#adminNav a[data-view="${v}"]`);

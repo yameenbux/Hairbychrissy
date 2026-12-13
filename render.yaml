@@ -88,6 +88,9 @@ services:
       # Hour of the morning run-down, 0-23. Leave unset to switch it off.
       - key: DAY_AHEAD_HOUR
         sync: false
+      # Hours before an appointment to remind the client. 24 by default, 0 off.
+      - key: REMINDER_HOURS
+        sync: false
 
       # --- Card payments. Unset means the simulated checkout, which is
       # clickable end to end and takes no money.

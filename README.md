@@ -92,7 +92,7 @@ client, the VAPID/ES256 signing for web push, and the session HMAC.
 flowchart TB
     subgraph EDGE["Requests"]
         direction LR
-        C["Client<br/><i>index · book · confirmed</i>"]
+        C["Client<br/><i>index · book · confirmed · shop · order</i>"]
         A["Chrissy<br/><i>admin.html</i>"]
     end
 
@@ -106,7 +106,8 @@ flowchart TB
         AUTH["auth.js<br/><i>HMAC session<br/>constant-time compare</i>"]
         AVAIL["availability.js<br/><i>slot generation<br/>clash detection</i>"]
         PHOTOS["photos.js<br/><i>magic-byte sniffing<br/>one-time tokens</i>"]
-        PAY["payments.js<br/><i>Stripe Checkout</i>"]
+        PAY["payments.js<br/><i>Stripe Checkout<br/>deposits and orders</i>"]
+        SHOP["shop.js<br/><i>prices a basket<br/>server-side only</i>"]
         NOTIF["notify.js<br/><i>VAPID ES256 JWT<br/>HTML + text email</i>"]
         STORE["store.js<br/><i>one interface<br/>two backends</i>"]
     end
@@ -121,6 +122,7 @@ flowchart TB
 
     STORE --> ADPT
     PHOTOS --> SBL
+    SHOP --> PAY
 
     subgraph OUT["Outside the process"]
         direction LR
@@ -203,7 +205,7 @@ flowchart TB
 
     SEL{"SUPABASE_URL and<br/>SUPABASE_SERVICE_KEY set?"}
 
-    SEL -- yes --> SBP["lib/supabase.js<br/><i>PostgREST upsert, diffed — a booking<br/>writes one row, not the whole table</i>"]
+    SEL -- yes --> SBP["lib/supabase.js<br/><i>PostgREST upsert, diffed — a booking or an<br/>order writes one row, not the whole table</i>"]
     SEL -- no --> JF["data/db.json<br/><i>write to a temp file, then rename;<br/>persist debounced</i>"]
 
     SBP --> PG[("Postgres<br/>survives a redeploy with no disk")]
@@ -754,6 +756,112 @@ block a four-hour appointment forever.
 
 ---
 
+## The shop
+
+She sells her own brushes from the site. Catalogue, basket, card checkout,
+orders in her dashboard.
+
+### Nothing on this page decides what anything costs
+
+The browser sends **product ids and quantities, and nothing else that
+matters**. Every price, the postage and the total are worked out again in
+`lib/shop.js` from the catalogue before a card is touched, so a price edited in
+devtools buys nothing. The figure in the basket is a quotation; the figure on
+the card is the server's.
+
+### Three locks, all hers
+
+A product reaches a customer only when all three are true:
+
+| | set where | if unset |
+|---|---|---|
+| **A price** | dashboard → Shop | the product is absent from the site |
+| **Stock above zero** | dashboard → Shop | the product is absent from the site |
+| **Live, not draft** | dashboard → Shop | the product is absent from the site |
+
+And one more that closes the whole shop: **postage**. An order with no postage
+on it is one she pays to post herself, so with nothing priced the shop shuts
+rather than quietly shipping for free. `null` is the unset state throughout,
+and the explicit null checks in `postageOptions()` are load-bearing —
+`Number(null)` is `0`, and `0` is a valid postage meaning free delivery.
+
+### Postage is the customer's choice, priced by her
+
+`shop.postageOptions` holds Royal Mail 1st and 2nd Class, each with a price she
+sets and a note in Royal Mail's own "aims to" wording. `postageOptions(db)`
+returns only the **priced** ones, cheapest first; an unpriced row stays in her
+dashboard, editable, and is simply never offered. So:
+
+| she prices | the customer sees |
+|---|---|
+| neither | nothing — the shop is shut |
+| 2nd only | 2nd Class, no choice to make |
+| both | both, cheapest first, the cheapest pre-selected |
+
+`priceBasket(db, lines, postageId)` takes the chosen id and **refuses** a
+basket without a recognised one, rather than falling back to the cheapest:
+picking a postage service for somebody is picking how long they wait, and an
+id the server does not recognise means the page and the server disagree about
+what is on sale. The chosen service is stored on the order as
+`postageOption: { id, name }`, which is what names the Stripe line item, tells
+the customer on the receipt what they paid for, and tells her which stamp to
+buy.
+
+A database written before postage became a choice held one flat `shop.postage`
+figure; `legacyOptions()` reads it as a single unnamed option, which was
+cheaper than a migration for a shape that never shipped.
+
+The seed ships every product unpriced and in draft on purpose. A guessed price
+would be live, somebody could pay it, and she would be held to a number she
+never chose.
+
+### A set is counted, not stocked
+
+`brush-pair` has `kind: 'set'` and `contains: ['brush-full', 'brush-mini']`.
+Its availability is **derived** — `min()` across what it contains — so the pair
+stops selling by itself the moment the minis run out. Paying for one decrements
+each brush inside it. She counts brushes; the app counts pairs.
+
+### Stock is taken at payment, not at checkout
+
+Nothing is reserved while a basket sits there. Two people can buy the last
+brush in the same minute and both cards will go through — so `settleOrder()`
+re-checks stock when the money lands and, if it has gone, accepts the payment
+and flags the order `needsAttention`, which opens it at the top of her
+dashboard and says so in the alert. The money cannot be un-taken from inside
+that function. A conversation she can have beats a parcel she cannot post.
+
+A twenty-minute hold would be the better shop and the worse trade-off here: an
+abandoned basket would take a brush off sale, and she has a few dozen, not a
+warehouse.
+
+### Orders
+
+`ORD-2001` upward, a counter of their own so they can never collide with
+`HBC-1001` bookings. One row per order in `hbc_orders`, mirroring bookings —
+an order has no date, no slot and no clash, it has a basket and an address.
+
+Cancelling an order in the dashboard **does not refund the card.** It marks her
+record and says so; the refund is a button in Stripe. This app has no authority
+to move money back out, and pretending otherwise would be the worst kind of
+convenience.
+
+### Returns
+
+The page states 14 days. That is not a policy anyone chose — it is what the
+Consumer Contracts Regulations give every UK online buyer from the day the
+parcel arrives. The dashboard will not accept a shorter window.
+
+### What the published snapshot says about it
+
+`public/data/site.json` is built from `lib/seed.js` at deploy time, so it knows
+nothing about the prices she has set since. It therefore carries an **empty
+catalogue and a closed shop** — the right answer rather than a limitation. A
+snapshot that guessed at live prices would sell a brush at last month's figure.
+The shop only opens when the live API answers.
+
+---
+
 ## Notifications — not missing a booking
 
 A booking Chrissy doesn't see is a booking she can't honour, so alerts run over
@@ -779,6 +887,38 @@ booking once the deposit clears. Abandoned card checkouts never generate noise.
 A **cancellation** of an appointment that has not happened yet alerts too: a
 client dropping out of Thursday afternoon frees three hours she could sell, but
 only if she finds out before Thursday.
+
+### The reminder before an appointment
+
+A client gets two emails: the confirmation when they book, and a reminder
+`REMINDER_HOURS` before they are due — 24 by default, `0` to switch it off.
+Its job is to stop a no-show, so it leads with when and says how to move the
+slot while there is still time to fill it.
+
+Four bookings never get one, and each for its own reason:
+
+| | why |
+|---|---|
+| cancelled or expired | there is nothing to come to |
+| no email on the booking | nowhere to send it |
+| already started | a reminder about something happening now is not a reminder |
+| booked inside the window | the confirmation they just read said the same thing, and twice is how an appointment email starts looking like spam |
+
+The last one is the only judgement call in the list. A booking made at nine for
+an appointment at four has no gap to forget in, so it is marked as reminded
+without an email going out.
+
+Like the run-down it runs every minute, marks the booking **before** sending,
+and catches up rather than misses: the test is "inside the window and not sent
+yet", not "is it this exact minute", so a host that was asleep at the moment
+still sends on waking. Times are compared as wall-clock minutes in her own
+timezone on both sides, which is why nothing here reasons about offsets or the
+hour that happens twice in October.
+
+Both schedulers' first run waits for the database to load. They used to fire
+on the way down `server.js`, which meant setting `DAY_AHEAD_HOUR` — the one
+thing her notes tell her to set — stopped the server booting at all, because
+`read()` throws before `init()` has finished.
 
 ### The morning run-down
 

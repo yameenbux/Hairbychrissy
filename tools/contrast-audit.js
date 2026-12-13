@@ -150,7 +150,11 @@ const AUDIT = `(() => {
 })()`;
 
 (async () => {
-  const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+  const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH
+  // The pinned build moved when the toolchain was rebuilt and every audit
+  // died on a missing executable. This path is the stable alias the image
+  // keeps pointed at whichever Chromium is installed.
+  || '/opt/pw-browsers/chromium' });
   const ctx = await b.newContext({ viewport: { width: 1440, height: 1200 }, permissions: ['notifications'] });
   const p = await ctx.newPage();
   let total = 0;
@@ -172,6 +176,21 @@ const AUDIT = `(() => {
    * checked at all. Both are wrong. Revealing first and then measuring is the
    * only version that looks at what a reader actually sees.
    */
+  /**
+   * Scroll the page so every `.reveal` block has entered, and then WAIT FOR
+   * THE FADE TO FINISH.
+   *
+   * The second half is not a nicety. Reveals stagger 80ms apart and take
+   * 280ms, so a footer of five columns is still painting 600ms after it comes
+   * into view — and this used to wait a flat 1100ms and measure whatever it
+   * found. On a loaded machine that caught the footer at 36% opacity and
+   * reported nine contrast failures against colours nobody ever sees. A fade
+   * is not a state a reader sits in; the settled colour is the one that has
+   * to pass.
+   *
+   * Polling for the settled value rather than waiting longer, because "longer"
+   * is a guess that goes stale the next time the machine is busy.
+   */
   async function revealAll() {
     await p.evaluate(async () => {
       const step = Math.round(window.innerHeight * 0.8);
@@ -182,7 +201,27 @@ const AUDIT = `(() => {
       window.scrollTo(0, document.body.scrollHeight);
       await new Promise((r) => setTimeout(r, 400));
     });
-    await p.waitForTimeout(700);
+
+    const settled = await p.waitForFunction(() => {
+      const els = [...document.querySelectorAll('.reveal')];
+      return els.every((el) => {
+        const r = el.getBoundingClientRect();
+        if (!r.width && !r.height) return true;          // not rendered at all
+        return getComputedStyle(el).opacity === '1';
+      });
+    }, null, { timeout: 6000 }).then(() => true, () => false);
+
+    if (!settled) {
+      /*
+       * A block that never intersected, or an observer that never fired.
+       * Finish the job by hand rather than measuring a transparent element
+       * and calling its invisibility a contrast failure — but say so, because
+       * silently forcing it would hide a reveal that is genuinely broken.
+       */
+      console.warn('   !! reveals did not settle in 6s — forcing them before measuring');
+      await p.evaluate(() => document.querySelectorAll('.reveal').forEach((el) => el.classList.add('in')));
+      await p.waitForTimeout(400);
+    }
   }
 
   async function audit(label) {
@@ -293,6 +332,23 @@ const AUDIT = `(() => {
     }
   }
 
+  /*
+   * The shop view. Three blocks of their own — the open/closed banner, the
+   * order list and the product rows — and the banner is the only place in the
+   * dashboard that paints text on the ok/warn colours.
+   */
+  await p.locator('#adminNav a[data-view="shop"]').click();
+  await p.waitForTimeout(600);
+  await p.locator('#orderRows .ord-row summary').first().click().catch(() => {});
+  await p.locator('#productRows .prod-row summary').first().click().catch(() => {});
+  await p.waitForTimeout(400);
+  await audit('dashboard — shop');
+
+  // Back to Today, because "Add a booking" lives there and the next step
+  // clicks it. Leaving the dashboard parked on another view killed the run.
+  await p.locator('#adminNav a[data-view="today"]').click();
+  await p.waitForTimeout(500);
+
   // The add form, and then the same form showing the overrides she is about
   // to make — amber on cream is the pairing most likely to fall short.
   await p.locator('#newBookingBtn').click();
@@ -300,7 +356,17 @@ const AUDIT = `(() => {
   await audit('dashboard — add booking');
 
   await p.selectOption('#nbService', 'hair-ups');
-  await p.fill('#nbDate', day || '2026-09-03');
+  /*
+   * A date that is always in the future.
+   *
+   * The fallback here was the literal '2026-09-03', which worked until the
+   * day it did not: with no bookings in the database `day` is null, the form
+   * rejected a date in the past before it ever got as far as the hours
+   * check, and the audit has been printing "that path went unmeasured" ever
+   * since. A hardcoded date is a check with an expiry date on it.
+   */
+  const future = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
+  await p.fill('#nbDate', day || future);
   /*
    * 07:00 is before her earliest opening time on any day (09:00, Saturday),
    * so this raises the "outside your hours" override whatever date lands in

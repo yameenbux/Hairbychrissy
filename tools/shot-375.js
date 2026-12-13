@@ -35,7 +35,11 @@ const PIXEL_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
 );
-const EXE = process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+const EXE = process.env.CHROMIUM_PATH
+  // The pinned build moved when the toolchain was rebuilt and every audit
+  // died on a missing executable. This path is the stable alias the image
+  // keeps pointed at whichever Chromium is installed.
+  || '/opt/pw-browsers/chromium';
 const OUT = process.env.SHOT_DIR || '.shots';
 const WIDTH = 375;
 

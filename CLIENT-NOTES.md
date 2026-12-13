@@ -566,14 +566,40 @@ any that failed, so you can always see it's working.
 
 ---
 
-## 21. Not built yet
+## 21. What your clients get by email
+
+Three emails now go out to them, not just to you.
+
+**When they book.** "You're booked in" — the service, the date and time, what
+they have paid and what is left to pay on the day, their reference, and how
+much notice you need to move it.
+
+**The day before.** A reminder with the same details and a line about replying
+if they have not had the studio address yet. It is set to 24 hours ahead; say
+the word and it can be two days, or three hours, or off.
+
+It will not double up. Somebody who books on Tuesday morning for Tuesday
+afternoon gets the confirmation only — they have not had time to forget, and
+two near-identical emails in an hour is how your address ends up in spam
+folders. Cancelled appointments never get one.
+
+**When they buy a brush.** A receipt once the money has actually arrived:
+what is in the parcel, which postage they chose, and when you will post it.
+
+### One thing is still in the way
+
+All three are written and working, but they are going out from a shared test
+address, and that address will only deliver to **your own** inbox. So you can
+see them; your clients cannot yet. The fix is the domain verification in
+section 5 — once `ysbdesigns.uk` is verified these start arriving properly,
+from you, and they stay out of spam. Nothing else needs changing.
+
+---
+
+## 22. Not built yet
 
 Deliberately left out of the draft, easy to add once you've seen it:
 
-- **Confirmation emails to the client.** You get alerted, and everything's in
-  your dashboard, but the client doesn't get an email yet. Most important next
-  step.
-- **Reminders** to the client the day before.
 - **Client self-service cancellation** — right now they message you and you
   cancel it in the dashboard (which now alerts you, so nothing gets lost).
 - **A regular-clients list** — you can search bookings by name, but there is no
@@ -581,10 +607,93 @@ Deliberately left out of the draft, easy to add once you've seen it:
 - **Deposit refunds** through the site.
 - **Recurring maintenance booking** ("same time in ten weeks").
 - **A patch-test flag** on services that need one.
+- **Refunds from the shop.** Cancelling an order in the dashboard marks your
+  record; the money goes back from Stripe, not from here. That is deliberate —
+  this site should not be able to move money out of your account on its own.
 
 ---
 
-## 22. Your dashboard
+## 23. The shop — your brushes
+
+Your brushes are in. The shop page is a real shop now: someone picks a brush,
+puts it in a basket, types their address and pays by card. You get the order
+with the address on it, ready to post.
+
+**Three things are listed**, all built from your two videos:
+
+- **The brush — full size**
+- **The brush — mini**
+- **Both brushes**, sold as a pair
+
+**Nothing is on sale yet, and that is on purpose.** A product only appears on
+the site once three things are true, and all three are yours to set in the
+dashboard, under **Shop**:
+
+1. **It has a price.** I have not guessed one. If I had typed a number in, that
+   number would be live and somebody could pay it.
+2. **There is stock.** Count what is in the boxes and put the number in.
+3. **Live is switched on.** Draft keeps it hidden while you decide.
+
+Leave the price box **empty** to keep something off sale — empty means "not for
+sale", it does not mean free.
+
+**The pair looks after itself.** You do not count pairs; you count brushes. If
+the minis sell out, the pair stops selling on its own, because there is no mini
+left to put in it.
+
+**Postage is a choice the customer makes.** Under **Postage** in the dashboard
+there are two services set up, Royal Mail 1st Class and 2nd Class. Put a price
+against each and the customer picks one at checkout; whichever they pick is
+added once per order, however many brushes are in it, and their order tells you
+which service they paid for so you know which one to buy at the counter.
+
+Leave a price **empty** to stop offering that service — same rule as a product
+price. Price only 2nd Class and 2nd Class is the only option they see. Price
+neither and the whole shop stays shut, because an order with no postage on it
+is one you pay to post yourself.
+
+**What to charge.** Weigh and measure a brush in the packaging you will actually
+post it in, then check Royal Mail's own price for that size and weight — it is
+usually a Small Parcel rather than a Large Letter, and the prices change, so
+I have not put a figure in. Add the padded envelope or box to it. The line
+under each price on the site ("aims to arrive the next working day") is Royal
+Mail's own wording for what the service aims to do, not a promise you are
+making, and you can edit it.
+
+### What I need from you
+
+1. **The price of each**: full size, mini, and the pair.
+2. **What to charge for 1st and 2nd Class** — what Royal Mail charges you for a
+   packed brush, plus the packaging. One of the two is enough to open the shop;
+   both gives the customer the choice between paying more to get it sooner.
+3. **How many of each you actually have.**
+4. **Better photographs.** The ones on there now are frames pulled out of your
+   two videos. They are honest and they will do, but one of them was filmed
+   over the boxes on the floor and it looks it. Ten minutes with your phone —
+   brush on a plain surface, daylight from a window, one shot of the bristles
+   and one of the gold HBC on the back — and the shop will look like the
+   product does. A photo of the two together would give the pair its own
+   picture; right now it borrows the full size one.
+
+### Two things that have to be true before it takes real money
+
+- **Stripe.** Card payments are still in the practice mode described in section
+  19. The whole basket works end to end, but no money moves until the Stripe
+  key is set on the server.
+- **Your email sender.** Until the domain is verified (section 1), a customer
+  who pays gets Stripe's receipt but not yours — the one that says what is in
+  the parcel and when it is going.
+
+### Returns
+
+The site tells people they have **14 days** to change their mind. That is not
+a policy I chose for you — it is what the law gives every UK online buyer, from
+the day the parcel arrives. It is in the dashboard so you can make the window
+longer if you want, but not shorter.
+
+---
+
+## 24. Your dashboard
 
 Go to **/admin**, password **`chrissy`** for now — I'll change it to something
 only you know before anything goes public.
@@ -592,7 +701,8 @@ only you know before anything goes public.
 From there you can: work through your day on the run sheet, add bookings you
 took by DM or phone, move and close them off, keep private notes, set your
 hours, block holidays, edit prices, mark people as paid, export the lot to a
-spreadsheet, and turn on booking alerts.
+spreadsheet, turn on booking alerts, and — under **Shop** — set your prices and
+stock, see what has been ordered and mark a parcel posted.
 
 Worth doing on your phone as well as your laptop — that's how you get the
 notifications.
@@ -614,9 +724,14 @@ Prices are done. What is left:
    address on the site. That is a separate question from where the alerts go,
    and you may not want an address on the page at all if Instagram DMs suit you
 6. A yes/no on setting up Stripe, and whether you want deposits
-7. What time you want the morning run-down, if you want it
+7. What time you want the morning run-down, if you want it, and how long
+   before an appointment you want your clients reminded — it is set to the day
+   before at the moment
 8. A domain, if you have one, so the alert emails come from you rather than a
    shared address — it keeps them out of spam
+9. **The shop numbers** — price of each brush, what 1st and 2nd Class postage
+   should cost, and how many you have. See section 23. The shop stays shut
+   until those are in
 
 Everything on your side of the email setup is done. What's outstanding is on
 the server: a Resend key and your address in the private settings. Fifteen

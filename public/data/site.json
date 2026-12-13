@@ -23,6 +23,10 @@
     "service-pinned-curls.jpg",
     "service-removals.jpg",
     "services-i-offer.jpg",
+    "shop-brush-full-back.jpg",
+    "shop-brush-full.jpg",
+    "shop-brush-mini-back.jpg",
+    "shop-brush-mini.jpg",
     "work-01.jpg",
     "work-02.jpg",
     "work-blonde.jpg",
@@ -369,6 +373,16 @@
       "blurb": "Washed, dried and finished however you want it."
     }
   ],
+  "shop": {
+    "open": false,
+    "currency": "GBP",
+    "postageOptions": [],
+    "dispatchNote": "Posted within 2 working days.",
+    "returnsDays": 14,
+    "returnsNote": "Unused and unopened, within 14 days of delivery.",
+    "maxQty": 10
+  },
+  "products": [],
   "workingHours": {
     "0": {
       "open": true,
@@ -427,8 +441,8 @@
     "timezone": "Europe/London",
     "depositPercent": 20
   },
-  "today": "2026-09-18",
+  "today": "2026-12-13",
   "cardMode": "static",
-  "generatedAt": "2026-09-18T09:39:50.436Z",
+  "generatedAt": "2026-12-13T11:12:11.454Z",
   "static": true
 }

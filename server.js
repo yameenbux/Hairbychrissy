@@ -14,12 +14,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { read, write, nextRef, flush, commit, init as initStore, backend } from './lib/store.js';
+import { read, write, nextRef, nextOrderRef, flush, commit, init as initStore, backend } from './lib/store.js';
 import { brand, reviews, gallery, faqs, offers, benefits, maintenance, aftercare, methods, transformations, reels, depositForService, rules as seedRules } from './lib/seed.js';
 import { slotsFor, monthSummary, validateSlot, validateAdminSlot, clashesWith, getService, dateClosedReason } from './lib/availability.js';
 import { isValidDate, toMinutes, toHHMM, longDate, nowIn, addDays } from './lib/time.js';
 import { checkPassword, makeToken, isAdmin, sessionCookie, clearCookie, usingDefaultPassword } from './lib/auth.js';
-import { isLiveStripe, createCheckoutSession, retrieveCheckoutSession, publicUrl } from './lib/payments.js';
+import { isLiveStripe, createCheckoutSession, createOrderCheckoutSession, retrieveCheckoutSession, publicUrl } from './lib/payments.js';
+import { publicCatalogue, priceBasket, decrementStock, publicOrder, shopOpen, postageOptions, stockFor, isSellable, MAX_QTY } from './lib/shop.js';
 import { verifyPhoto, savePhotos, readPhoto, MAX_PHOTOS } from './lib/photos.js';
 import { DATA_DIR, DATA_DIR_IS_DEFAULT } from './lib/paths.js';
 import { diagnose as supabaseDiagnosis } from './lib/supabase.js';
@@ -27,7 +28,7 @@ import {
   notify, bookingMessage, cancellationMessage, dayAheadMessage, getVapid,
   saveSubscription, removeSubscription, listSubscriptions, channelStatus,
   recentNotifications, latestNotification,
-  sendClientConfirmation,
+  sendClientConfirmation, sendBookingReminder, orderMessage, sendOrderConfirmation,
 } from './lib/notify.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -315,8 +316,6 @@ function siteConfig() {
     offers,
     benefits,
     maintenance,
-  aftercare,
-  methods,
     aftercare,
     methods,
     transformations,
@@ -336,6 +335,26 @@ function siteConfig() {
       depositPercent: db.rules.depositPercent ?? seedRules.depositPercent,
     },
     workingHours: db.workingHours,
+    /*
+     * The shop, as a customer may see it.
+     *
+     * Only sellable products are listed, so the page has nothing to decide:
+     * if it is here it can be bought. `shopOpen` is separate from
+     * `products.length` because the shop can be shut for a reason that is not
+     * an empty catalogue — nothing posted priced, for instance — and the page
+     * needs to say "coming soon" rather than "sold out".
+     */
+    shop: {
+      open: shopOpen(db),
+      currency: db.shop?.currency || 'GBP',
+      // Only priced options, so the page has nothing to decide here either.
+      postageOptions: postageOptions(db),
+      dispatchNote: db.shop?.dispatchNote || '',
+      returnsDays: db.shop?.returnsDays ?? 14,
+      returnsNote: db.shop?.returnsNote || '',
+      maxQty: MAX_QTY,
+    },
+    products: publicCatalogue(db),
     today: nowIn(db.rules.timezone).date,
     cardMode: isLiveStripe() ? 'live' : 'demo',
   };
@@ -383,6 +402,16 @@ async function handlePublicApi(req, res, url) {
   }
 
   if (p === '/api/pay/demo/complete' && req.method === 'POST') {
+    /*
+     * Only exists while there is no Stripe key.
+     *
+     * Unguarded, this route marked any booking's deposit paid for anyone who
+     * knew its reference — and references are sequential, so knowing one is
+     * knowing all of them. Harmless in demo mode, where no money was ever
+     * going to change hands; a free appointment the moment real cards are
+     * switched on.
+     */
+    if (isLiveStripe()) return json(res, 404, { error: 'Unknown endpoint.' });
     const { ref } = await readJson(req);
     const booking = read().bookings.find((b) => b.ref === clean(ref, 24).toUpperCase());
     if (!booking) return json(res, 404, { error: 'No booking found with that reference.' });
@@ -475,6 +504,51 @@ async function handlePublicApi(req, res, url) {
       delete booking.uploadToken;
     });
     return json(res, 200, { count: saved.length });
+  }
+
+  /* ------------------------------------------------------------- the shop */
+
+  if (p === '/api/orders' && req.method === 'POST') {
+    return createOrder(req, res);
+  }
+
+  if (p.startsWith('/api/orders/') && req.method === 'GET') {
+    const ref = decodeURIComponent(p.slice('/api/orders/'.length)).toUpperCase();
+    const order = (read().orders || []).find((o) => o.ref === ref);
+    if (!order) return json(res, 404, { error: 'No order found with that reference.' });
+    return json(res, 200, publicOrder(order));
+  }
+
+  /*
+   * The simulated card page, for a site with no Stripe key set.
+   *
+   * Refused outright once Stripe is live, because in that state this route is
+   * not a demo — it is an unauthenticated way to mark somebody's order paid
+   * for without paying for it.
+   */
+  if (p === '/api/pay/order/demo/complete' && req.method === 'POST') {
+    if (isLiveStripe()) return json(res, 404, { error: 'Unknown endpoint.' });
+    const { ref } = await readJson(req).catch(() => ({}));
+    const order = (read().orders || []).find((o) => o.ref === clean(ref, 24).toUpperCase());
+    if (!order) return json(res, 404, { error: 'No order found with that reference.' });
+    settleOrder(order, 'demo');
+    return json(res, 200, publicOrder(order));
+  }
+
+  if (p === '/api/pay/order/stripe/verify' && req.method === 'POST') {
+    const { ref } = await readJson(req).catch(() => ({}));
+    const order = (read().orders || []).find((o) => o.ref === clean(ref, 24).toUpperCase());
+    if (!order) return json(res, 404, { error: 'No order found with that reference.' });
+    if (order.paymentStatus === 'paid') return json(res, 200, publicOrder(order));
+    if (!isLiveStripe() || !order.stripeSessionId) return json(res, 200, publicOrder(order));
+
+    try {
+      const session = await retrieveCheckoutSession(order.stripeSessionId);
+      if (session.payment_status === 'paid') settleOrder(order, 'stripe');
+    } catch (err) {
+      console.error('[stripe:order-verify]', err.message);
+    }
+    return json(res, 200, publicOrder(order));
   }
 
   return json(res, 404, { error: 'Unknown endpoint.' });
@@ -647,6 +721,211 @@ async function createBooking(req, res) {
   });
 }
 
+/* ----------------------------------------------------------- the shop */
+
+/**
+ * Tell her about an order, and the customer that it landed.
+ *
+ * Her alert goes first and the customer's receipt second, one after the
+ * other, for the reason written over the booking equivalent: the free email
+ * tier allows two requests a second, and when the two raced it was always
+ * hers that lost.
+ */
+function notifyNewOrder(order) {
+  (async () => {
+    try {
+      const entry = await notify(orderMessage(order));
+      for (const ch of entry?.channels || []) {
+        if (ch.status === 'sent') console.log(`[order-alert] ${ch.name} sent — ${ch.detail}`);
+        else console.warn(`[order-alert] ${ch.name} ${ch.status} — ${ch.detail}`);
+      }
+      if (!(entry?.channels || []).some((ch) => ch.status === 'sent')) {
+        console.error(`[order-alert] NOBODY WAS TOLD about ${order.ref} — money has been taken and no channel is working.`);
+      }
+      broadcast('notification', {});
+    } catch (err) {
+      console.error('[notify:order]', err.message);
+    }
+
+    try {
+      const r = await sendOrderConfirmation(order);
+      if (r?.skipped) console.log(`[order-email] not sent — ${r.skipped}`);
+      else console.log(`[order-email] sent to ${r.detail}`);
+    } catch (err) {
+      console.error(`[order-email] FAILED for ${order.ref}:`, err.message);
+    }
+  })();
+}
+
+/**
+ * The money has arrived. Mark it paid, take the stock down, tell everybody.
+ *
+ * Stock is checked again HERE, not only when the basket was priced, because
+ * nothing is reserved at checkout: two people can buy the last brush within
+ * the same minute and both cards will go through. The money cannot be
+ * un-taken from inside this function, so the order is accepted and flagged
+ * instead — `needsAttention` puts it at the top of her dashboard and says so
+ * in the alert, which is a conversation she can have. Silently posting a
+ * brush that does not exist is not.
+ */
+function settleOrder(order, via) {
+  if (order.paymentStatus === 'paid') return order;
+
+  const db = read();
+  const short = (order.lines || []).filter((line) => {
+    const ids = line.kind === 'set' ? (line.contains || []) : [line.id];
+    return ids.some((id) => {
+      const product = (db.products || []).find((pr) => pr.id === id);
+      return !product || (Number(product.stock) || 0) < line.qty;
+    });
+  });
+
+  write((d) => {
+    order.paymentStatus = 'paid';
+    order.status = 'paid';
+    order.paidAt = new Date().toISOString();
+    order.paidVia = via;
+    if (short.length) {
+      order.needsAttention = `Paid for, but stock ran out: ${short.map((l) => [l.name, l.variant].filter(Boolean).join(' — ')).join(', ')}.`;
+    }
+    decrementStock(d, order);
+  });
+
+  if (short.length) console.error(`[order] ${order.ref} ${order.needsAttention}`);
+  // /api/stream is PUBLIC, so this carries no reference: order
+  // references run in sequence, and publishing them is publishing a way to
+  // count upwards through everybody's orders.
+  broadcast('orders-changed', {});
+  notifyNewOrder(order);
+  return order;
+}
+
+/**
+ * Place an order.
+ *
+ * The basket arrives as product ids and quantities and NOTHING ELSE that
+ * matters: every price, the postage and the total are worked out here from
+ * the catalogue. A price posted by the browser is never read.
+ */
+async function createOrder(req, res) {
+  let payload;
+  try {
+    payload = await readJson(req);
+  } catch (err) {
+    return json(res, 400, { error: err.message });
+  }
+
+  const db = read();
+  if (!shopOpen(db)) {
+    return json(res, 503, { error: 'The shop is not open for orders just now.' });
+  }
+
+  const name = clean(payload.name, 80);
+  const email = clean(payload.email, 120).toLowerCase();
+  const phone = clean(payload.phone, 20);
+  const notes = clean(payload.notes, 600);
+
+  const address = {
+    line1: clean(payload.line1, 120),
+    line2: clean(payload.line2, 120),
+    city: clean(payload.city, 80),
+    county: clean(payload.county, 80),
+    postcode: clean(payload.postcode, 12).toUpperCase(),
+  };
+
+  if (name.length < 2) return json(res, 400, { error: 'Please enter your full name.' });
+  if (!isEmail(email)) return json(res, 400, { error: 'Please enter a valid email address.' });
+  if (phone && !isPhone(phone)) return json(res, 400, { error: 'Please enter a valid phone number.' });
+  if (address.line1.length < 3) return json(res, 400, { error: 'Please enter your street address.' });
+  if (address.city.length < 2) return json(res, 400, { error: 'Please enter your town or city.' });
+  /*
+   * Deliberately loose. The canonical UK postcode pattern rejects valid
+   * addresses — Girobank, BFPO, newly built streets Royal Mail has not
+   * published yet — and a parcel she can still hand over beats a form that
+   * will not let somebody buy a hairbrush. Length and shape only.
+   */
+  if (!/^[A-Z0-9][A-Z0-9\s-]{3,10}$/.test(address.postcode)) {
+    return json(res, 400, { error: 'Please enter a valid UK postcode.' });
+  }
+
+  const priced = priceBasket(db, payload.lines, payload.postage);
+  if (!priced.ok) return json(res, 409, { error: priced.error });
+
+  const order = {
+    id: `or_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+    ref: nextOrderRef(),
+    lines: priced.lines,
+    goods: priced.goods,
+    postage: priced.postage,
+    postageOption: priced.postageOption,
+    dispatchNote: db.shop?.dispatchNote || '',
+    total: priced.total,
+    client: { name, email, phone },
+    address,
+    notes,
+    status: 'pending-payment',
+    paymentStatus: 'awaiting-payment',
+    createdAt: new Date().toISOString(),
+  };
+
+  write((d) => d.orders.push(order));
+
+  /*
+   * Same rule as a booking: nobody is sent to a card page until the order is
+   * genuinely stored. An order that is paid for and was never written down is
+   * money taken for a parcel nobody knows to post.
+   */
+  try {
+    await commit();
+  } catch (err) {
+    console.error('[order] could not be saved:', err.message);
+    write((d) => {
+      const i = d.orders.indexOf(order);
+      if (i !== -1) d.orders.splice(i, 1);
+    });
+    return json(res, 503, {
+      error: 'We could not save your order just now. Nothing has been taken — please try again in a moment.',
+    });
+  }
+
+  // /api/stream is PUBLIC, so this carries no reference: order
+  // references run in sequence, and publishing them is publishing a way to
+  // count upwards through everybody's orders.
+  broadcast('orders-changed', {});
+
+  if (isLiveStripe()) {
+    try {
+      const session = await createOrderCheckoutSession(order);
+      write(() => { order.stripeSessionId = session.sessionId; });
+      return json(res, 201, { order: publicOrder(order), next: 'checkout', checkoutUrl: session.url });
+    } catch (err) {
+      console.error('[stripe:order]', err.message);
+      /*
+       * There is no "pay in the studio" fallback for a parcel. The order is
+       * kept so she can see that somebody tried and reach them, and the
+       * customer is told the truth rather than shown a dead checkout.
+       */
+      write(() => {
+        order.status = 'payment-failed';
+        order.needsAttention = 'Card checkout was unavailable when this order was placed.';
+      });
+      return json(res, 502, {
+        error: 'The card page could not be opened just now. Nothing has been taken — please try again shortly.',
+        ref: order.ref,
+      });
+    }
+  }
+
+  return json(res, 201, {
+    order: publicOrder(order),
+    next: 'checkout',
+    // Relative, with the extension, so it resolves on a static host as well
+    // as under Node — the two live on different origins.
+    checkoutUrl: `./pay-demo.html?order=${order.ref}`,
+    demo: true,
+  });
+}
+
 /* ---------------------------------------------------------- API: admin */
 
 async function handleAdminApi(req, res, url) {
@@ -703,6 +982,21 @@ async function handleAdminApi(req, res, url) {
         // below, never through this payload and never from public/.
         photos: (b.photos || []).map((ph) => ph.file),
       })),
+      /*
+       * The shop, as SHE sees it — every product including the ones a
+       * customer never will. A draft brush with no price is exactly what she
+       * has come here to fix, so hiding it from her dashboard the way the
+       * shop hides it from the site would hide the work.
+       */
+      products: (db.products || []).map((pr) => ({
+        ...pr,
+        availableStock: stockFor(pr, db.products),
+        sellable: isSellable(pr, db.products),
+      })),
+      shop: { ...db.shop, open: shopOpen(db) },
+      orders: [...(db.orders || [])]
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .map((o) => ({ ...o, stripeSessionId: undefined })),
       today,
       cardMode: isLiveStripe() ? 'live' : 'demo',
       defaultPassword: usingDefaultPassword(),
@@ -826,6 +1120,140 @@ async function handleAdminApi(req, res, url) {
     });
     broadcast('availability-changed', {});
     return json(res, 200, { services: next });
+  }
+
+  /* ------------------------------------------------------------ the shop */
+
+  /**
+   * The catalogue.
+   *
+   * Saved whole, like the services above it, because she edits it as a list
+   * in one form and a partial save is how two tabs quietly undo each other.
+   *
+   * `price: null` is a real, meaningful value here and is preserved —
+   * it is how a product stays in her dashboard and out of the shop. An empty
+   * price box therefore means "not for sale yet", never "free".
+   */
+  if (p === '/api/admin/products' && req.method === 'PUT') {
+    const body = await readJson(req);
+    const incoming = Array.isArray(body.products) ? body.products : null;
+    if (!incoming) return json(res, 400, { error: 'No products supplied.' });
+
+    const next = [];
+    for (const raw of incoming.slice(0, 60)) {
+      const name = clean(raw.name, 80);
+      if (!name) continue;
+      const id = clean(raw.id, 60) || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      if (next.some((x) => x.id === id)) continue;
+
+      const rawPrice = raw.price;
+      const blank = rawPrice === null || rawPrice === undefined || String(rawPrice).trim() === '';
+      const price = blank ? null : Math.max(0, Math.round(Number(rawPrice) || 0));
+      const kind = raw.kind === 'set' ? 'set' : 'single';
+
+      next.push({
+        id,
+        name,
+        variant: clean(raw.variant, 60),
+        kind,
+        ...(kind === 'set'
+          ? { contains: (Array.isArray(raw.contains) ? raw.contains : []).map((c) => clean(c, 60)).filter(Boolean) }
+          : { stock: Math.max(0, Math.min(9999, Math.round(Number(raw.stock) || 0))) }),
+        price,
+        // Only two states, and a product can only reach 'live' by her
+        // choosing it. Anything unrecognised falls back to draft rather than
+        // putting something on sale by accident.
+        status: raw.status === 'live' ? 'live' : 'draft',
+        images: (Array.isArray(raw.images) ? raw.images : []).slice(0, 8).map((f) => clean(f, 120)).filter(Boolean),
+        blurb: clean(raw.blurb, 600),
+        details: (Array.isArray(raw.details) ? raw.details : []).slice(0, 8).map((d) => clean(d, 120)).filter(Boolean),
+      });
+    }
+
+    write((d) => { d.products = next; });
+    broadcast('shop-changed', {});
+    return json(res, 200, { products: next, open: shopOpen(read()) });
+  }
+
+  if (p === '/api/admin/shop' && req.method === 'PUT') {
+    const body = await readJson(req);
+
+    /*
+     * Options are stored as she typed them, unpriced ones included — the
+     * dashboard is where she works, and an option she has not got round to
+     * pricing should still be sitting there tomorrow. postageOptions() is
+     * what decides which of them a customer is actually offered, so an
+     * unpriced row here is invisible on the site and nowhere near a basket.
+     */
+    const rawOptions = Array.isArray(body.postageOptions) ? body.postageOptions.slice(0, 8) : null;
+    const options = (rawOptions || []).map((o, i) => {
+      const raw = o?.price;
+      const blank = raw === null || raw === undefined || String(raw).trim() === '';
+      return {
+        id: clean(o?.id, 40) || `post-${i + 1}`,
+        name: clean(o?.name, 60) || `Delivery ${i + 1}`,
+        // Same rule as a product price: blank is "not offered", 0 is free.
+        price: blank ? null : Math.max(0, Math.round(Number(raw) || 0)),
+        note: clean(o?.note, 140),
+      };
+    });
+
+    if (rawOptions && new Set(options.map((o) => o.id)).size !== options.length) {
+      return json(res, 400, { error: 'Two delivery options share an id.' });
+    }
+
+    write((d) => {
+      d.shop = {
+        ...d.shop,
+        ...(rawOptions ? { postageOptions: options } : {}),
+        dispatchNote: clean(body.dispatchNote, 200),
+        returnsDays: Math.max(14, Math.min(365, Math.round(Number(body.returnsDays) || 14))),
+        returnsNote: clean(body.returnsNote, 200),
+      };
+    });
+    broadcast('shop-changed', {});
+    return json(res, 200, { shop: read().shop, open: shopOpen(read()) });
+  }
+
+  /**
+   * Mark an order posted, or deal with one that went wrong.
+   *
+   * Cancelling an order here does NOT refund the card — this app has no
+   * authority to move money back and pretending otherwise would be the worst
+   * kind of convenience. It marks her record and says so; the refund is a
+   * button in the Stripe dashboard.
+   */
+  if (/^\/api\/admin\/orders\/[^/]+$/.test(p) && req.method === 'PATCH') {
+    const ref = clean(decodeURIComponent(p.split('/').pop()), 24).toUpperCase();
+    const order = (db.orders || []).find((o) => o.ref === ref);
+    if (!order) return json(res, 404, { error: 'No order found with that reference.' });
+
+    const body = await readJson(req);
+    const action = clean(body.action, 20);
+
+    if (action === 'dispatch') {
+      write(() => {
+        order.status = 'dispatched';
+        order.dispatchedAt = new Date().toISOString();
+        order.tracking = clean(body.tracking, 60);
+        delete order.needsAttention;
+      });
+    } else if (action === 'cancel') {
+      write(() => {
+        order.status = 'cancelled';
+        order.cancelledAt = new Date().toISOString();
+        order.needsAttention = order.paymentStatus === 'paid'
+          ? 'Cancelled after payment — refund this in Stripe.'
+          : undefined;
+      });
+    } else if (action === 'note') {
+      write(() => { order.adminNote = clean(body.note, 600); });
+    } else {
+      return json(res, 400, { error: 'Unknown action.' });
+    }
+
+    broadcast('orders-changed', {});
+    return json(res, 200, { order });
   }
 
   /* ---------------------------------------------------- notifications */
@@ -1270,7 +1698,76 @@ function sendDayAhead() {
 }
 
 setInterval(sendDayAhead, 60 * 1000).unref();
-sendDayAhead();
+
+/**
+ * The reminder to the client, a set number of hours before their appointment.
+ *
+ * REMINDER_HOURS is how far ahead to send it; 24 by default, and 0 turns it
+ * off. Like the day-ahead it runs every minute and marks the booking BEFORE
+ * sending, so a failing email service cannot turn into an email a minute for
+ * the rest of the day.
+ *
+ * It catches up rather than misses. If the server was asleep at the exact
+ * moment — which on a free host it will be — the reminder still goes out when
+ * it wakes, because the test is "inside the window and not sent yet", not "is
+ * it this minute". An appointment that has already started is skipped: a
+ * reminder about something happening now is not a reminder.
+ */
+function sendReminders() {
+  const hours = process.env.REMINDER_HOURS === undefined ? 24 : Number(process.env.REMINDER_HOURS);
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 168) return;
+
+  const db = read();
+  const now = nowIn(db.rules.timezone);
+  const nowAt = wallMinutes(now.date, now.minutes);
+
+  for (const booking of db.bookings) {
+    if (booking.status !== 'confirmed') continue;
+    if (booking.reminderSentAt) continue;
+    if (!booking.client?.email) continue;
+
+    const startsAt = wallMinutes(booking.date, booking.startMin);
+    const lead = startsAt - nowAt;
+    if (lead <= 0 || lead > hours * 60) continue;
+
+    /*
+     * Booked inside the window already. The confirmation they got minutes ago
+     * carries the same date, time and reference, so a reminder now is the same
+     * email twice — and twice is how an appointment email starts looking like
+     * spam. The reminder point is `hours` before the start; a booking created
+     * after it never had a gap to forget in.
+     *
+     * Marked as sent either way, so it is not reconsidered every minute for
+     * the rest of the day.
+     */
+    const bookedAt = Date.parse(booking.createdAt);
+    const reminderPoint = Date.now() + lead * 60000 - hours * 3600000;
+    const bookedInsideWindow = Number.isFinite(bookedAt) && bookedAt > reminderPoint;
+
+    write((d) => {
+      const live = d.bookings.find((x) => x.id === booking.id);
+      if (live) live.reminderSentAt = new Date().toISOString();
+    });
+
+    if (bookedInsideWindow) continue;
+
+    sendBookingReminder({ ...booking, dateLong: longDate(booking.date) }, getService(booking.serviceId))
+      .then((r) => { if (r.skipped) console.warn('[reminder]', booking.ref, r.skipped); })
+      .catch((err) => console.error('[reminder]', booking.ref, err.message));
+  }
+}
+
+/*
+ * Wall-clock minutes since the epoch in HER timezone. Both sides of every
+ * comparison come from the same clock, so this never has to reason about
+ * offsets or the hour that happens twice in October.
+ */
+function wallMinutes(date, minutes) {
+  const [y, m, d] = String(date).split('-').map(Number);
+  return Date.UTC(y, m - 1, d) / 60000 + minutes;
+}
+
+setInterval(sendReminders, 60 * 1000).unref();
 
 /* ------------------------------------------------------------- routing */
 
@@ -1329,6 +1826,10 @@ const server = http.createServer(async (req, res) => {
      * instead, and the old URL redirects so any link already sent still lands.
      */
     if (p === '/book' || p === '/book.html') return servePage(res, 'book.html');
+    // Extensionless, because Stripe's success_url is built from PUBLIC_URL and
+    // GitHub Pages resolves /order to order.html the same way Node does here.
+    if (p === '/shop') return servePage(res, 'shop.html');
+    if (p === '/order') return servePage(res, 'order.html');
     if (p === '/pay-demo') return servePage(res, 'pay-demo.html');
     if (p === '/pay/demo') {
       return send(res, 301, '', { Location: `/pay-demo${url.search}` });
@@ -1363,6 +1864,18 @@ try {
   console.error('');
   process.exit(1);
 }
+
+/*
+ * Both schedulers read the database, so their first run waits until it is
+ * loaded. They used to fire on the way down this file instead, which meant
+ * that setting DAY_AHEAD_HOUR — the one thing her notes tell her to set for
+ * the morning run-down — stopped the server booting at all: read() throws
+ * before init has finished, and nothing was there to catch it. They sit
+ * outside the try above so that a fault in either is never reported as a
+ * database that would not load.
+ */
+sendDayAhead();
+sendReminders();
 
 server.listen(PORT, () => {
   console.log('');

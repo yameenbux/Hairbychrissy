@@ -18,7 +18,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
-const EXE = process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+const EXE = process.env.CHROMIUM_PATH
+  // The pinned build moved when the toolchain was rebuilt and every audit
+  // died on a missing executable. This path is the stable alias the image
+  // keeps pointed at whichever Chromium is installed.
+  || '/opt/pw-browsers/chromium';
 
 // Minimum ratio per element, by text size and weight.
 const NEED = { label: 4.5, h1: 3.0, lede: 4.5, btn: 4.5 };

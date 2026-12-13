@@ -16,6 +16,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const state = {
   data: null, view: 'today', draftHours: null, draftServices: null,
+  draftProducts: null,     // the catalogue, edited as a list and saved whole
+  draftPostage: null,      // the postage services, same — edited then saved whole
   day: null,               // the date the run sheet is showing
   editing: null,           // booking id whose move/note panel is open
   alerts: null,            // notification channels, devices and log
@@ -278,11 +280,14 @@ async function refresh() {
   state.data = await api('/api/admin/state');
   state.draftHours = structuredClone(state.data.workingHours);
   state.draftServices = structuredClone(state.data.services);
+  state.draftProducts = structuredClone(state.data.products || []);
+  state.draftPostage = structuredClone(state.data.shop?.postageOptions || []);
   renderToday();
   renderBookings();
   renderHours();
   renderBlocked();
   renderServices();
+  renderShop();
   renderSettings();
   detectNewBookings();
 }
@@ -1103,6 +1108,265 @@ $('#servicesSave').addEventListener('click', async () => {
   }
 });
 
+/* ---------------------------------------------------------------- shop */
+
+const ORDER_STATUS = {
+  'pending-payment': 'Not paid',
+  'payment-failed': 'Card failed',
+  paid: 'Paid — to post',
+  dispatched: 'Posted',
+  cancelled: 'Cancelled',
+};
+
+/**
+ * One line telling her whether the shop is actually open, and if not, why.
+ *
+ * "Closed" with no reason would send her hunting through three forms. The
+ * two things that close it are both hers to fix, so both are named.
+ */
+function renderShopState() {
+  const el = $('#shopStateMsg');
+  if (!el) return;
+  const shop = state.data.shop || {};
+  const products = state.data.products || [];
+  const onSale = products.filter((p) => p.sellable).length;
+
+  const offered = (shop.postageOptions || []).filter((o) => priceValue(o) !== '');
+
+  if (shop.open) {
+    el.className = 'notice notice-ok';
+    el.textContent = `The shop is open — ${onSale} ${onSale === 1 ? 'product' : 'products'} on sale, `
+      + `${offered.map((o) => `${o.name} £${Number(o.price).toLocaleString('en-GB')}`).join(' and ')}.`;
+    return;
+  }
+
+  const why = [];
+  if (!offered.length) why.push('no way of posting it has a price');
+  if (!onSale) why.push('nothing has a price, stock and Live all set');
+  el.className = 'notice notice-warn';
+  el.textContent = `The shop is closed to customers${why.length ? ` — ${why.join(', and ')}` : ''}.`;
+}
+
+function orderRow(o) {
+  const when = new Date(o.createdAt);
+  const lines = (o.lines || [])
+    .map((l) => `${l.qty} × ${esc([l.name, l.variant].filter(Boolean).join(' — '))}`)
+    .join('<br>');
+
+  const address = [o.address?.line1, o.address?.line2, o.address?.city, o.address?.county, o.address?.postcode]
+    .filter(Boolean).map(esc).join('<br>');
+
+  const actions = o.status === 'paid'
+    ? `<div class="field wide"><label>Tracking number (optional)</label><input class="input" data-track="${esc(o.ref)}"></div>
+       <button class="btn" type="button" data-dispatch="${esc(o.ref)}">Mark posted</button>`
+    : '';
+
+  return `
+    <details class="stack-item ord-row"${o.needsAttention ? ' open' : ''}>
+      <summary class="stack-head">
+        <span class="stack-headings">
+          <span class="stack-title">${esc(o.client?.name || 'Someone')} — ${money(o.total)}</span>
+          <span class="stack-sub">${esc(ORDER_STATUS[o.status] || o.status)} · ${esc(o.ref)} · ${when.toLocaleDateString('en-GB')}</span>
+        </span>
+        <span class="chev" aria-hidden="true"></span>
+      </summary>
+      <div class="stack-body">
+        ${o.needsAttention ? `<p class="notice notice-error" style="margin-bottom:16px">${esc(o.needsAttention)}</p>` : ''}
+        <p style="margin-bottom:12px">${lines}</p>
+        <p style="margin-bottom:12px">${money(o.goods)} + ${money(o.postage)} postage</p>
+        <p style="margin-bottom:12px"><strong>Post to</strong><br>${esc(o.client?.name || '')}<br>${address}</p>
+        <p style="margin-bottom:12px">${esc(o.client?.email || '')}${o.client?.phone ? ` · ${esc(o.client.phone)}` : ''}</p>
+        ${o.notes ? `<p style="margin-bottom:12px"><strong>Their note</strong><br>${esc(o.notes)}</p>` : ''}
+        ${o.tracking ? `<p style="margin-bottom:12px"><strong>Tracking</strong> ${esc(o.tracking)}</p>` : ''}
+        ${actions}
+      </div>
+    </details>`;
+}
+
+function renderOrders() {
+  const wrap = $('#orderRows');
+  if (!wrap) return;
+  const orders = state.data.orders || [];
+  wrap.className = 'stack';
+
+  if (!orders.length) {
+    wrap.innerHTML = '<p class="muted">No orders yet.</p>';
+    return;
+  }
+  wrap.innerHTML = orders.map(orderRow).join('');
+
+  $$('#orderRows [data-dispatch]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const ref = btn.dataset.dispatch;
+      const tracking = $(`#orderRows [data-track="${ref}"]`)?.value || '';
+      btn.disabled = true;
+      try {
+        await api(`/api/admin/orders/${encodeURIComponent(ref)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ action: 'dispatch', tracking }),
+        });
+        await refresh();
+        flash($('#ordersMsg'), `${ref} marked as posted.`, 'ok');
+      } catch (err) {
+        btn.disabled = false;
+        flash($('#ordersMsg'), err.message, 'error');
+      }
+    }),
+  );
+}
+
+/** Blank price box means "not for sale", which is why this is not `|| 0`. */
+const priceValue = (p) => (p.price === null || p.price === undefined ? '' : p.price);
+
+function prodSummary(p) {
+  const bits = [
+    p.price === null || p.price === undefined ? 'no price' : money(p.price),
+    p.kind === 'set' ? 'set' : `${Number(p.stock) || 0} in stock`,
+    p.status === 'live' ? 'live' : 'draft',
+  ];
+  return `<span class="stack-sub">${esc(bits.join(' · '))}</span>`;
+}
+
+function renderProducts() {
+  const wrap = $('#productRows');
+  if (!wrap) return;
+  wrap.className = 'stack';
+
+  wrap.innerHTML = state.draftProducts.map((p, i) => `
+    <details class="stack-item prod-row" data-i="${i}">
+      <summary class="stack-head">
+        <span class="stack-headings">
+          <span class="stack-title">${esc([p.name, p.variant].filter(Boolean).join(' — ')) || 'Untitled'}</span>
+          ${prodSummary(p)}
+        </span>
+        <span class="chev" aria-hidden="true"></span>
+      </summary>
+      <div class="stack-body">
+        <div class="stack-grid">
+          <div class="field wide"><label>Name</label><input class="input" data-f="name" value="${esc(p.name)}"></div>
+          <div class="field wide"><label>Size or variant</label><input class="input" data-f="variant" value="${esc(p.variant)}"></div>
+          <div class="field"><label>Price £</label><input class="input" data-f="price" type="number" min="0" step="1" placeholder="not for sale" value="${esc(priceValue(p))}"></div>
+          ${p.kind === 'set'
+            ? '<div class="field"><label>In stock</label><input class="input" value="counted from the items in it" disabled></div>'
+            : `<div class="field"><label>In stock</label><input class="input" data-f="stock" type="number" min="0" step="1" value="${Number(p.stock) || 0}"></div>`}
+          <div class="field"><label>On sale</label>
+            <select class="select" data-f="status">
+              <option value="draft"${p.status !== 'live' ? ' selected' : ''}>Draft — hidden</option>
+              <option value="live"${p.status === 'live' ? ' selected' : ''}>Live — on the site</option>
+            </select>
+          </div>
+          <div class="field wide"><label>Description</label><textarea class="textarea" data-f="blurb" rows="3">${esc(p.blurb)}</textarea></div>
+        </div>
+      </div>
+    </details>`).join('');
+
+  $$('#productRows [data-f]').forEach((input) =>
+    input.addEventListener('input', () => {
+      const row = input.closest('.prod-row');
+      const i = Number(row.dataset.i);
+      const f = input.dataset.f;
+      const p = state.draftProducts[i];
+
+      if (f === 'price') {
+        // Empty stays empty. Number('') is 0, and 0 here would put a brush on
+        // sale for nothing the next time she saved.
+        p.price = input.value.trim() === '' ? null : Number(input.value);
+      } else if (f === 'stock') {
+        p.stock = Number(input.value) || 0;
+      } else {
+        p[f] = input.value;
+      }
+
+      row.querySelector('.stack-title').textContent =
+        [p.name, p.variant].filter(Boolean).join(' — ') || 'Untitled';
+      row.querySelector('.stack-sub').outerHTML = prodSummary(p);
+    }),
+  );
+}
+
+/*
+ * The ways she will post a parcel. Prices are hers to set, because Royal
+ * Mail's depend on the size and weight of the packed brush and they change.
+ * An unpriced row stays here, visible and editable; it is simply not offered
+ * to a customer, which is the same rule a product price follows.
+ */
+function renderPostage() {
+  const wrap = $('#postRows');
+  if (!wrap) return;
+  wrap.className = 'stack';
+
+  const options = state.draftPostage || [];
+  wrap.innerHTML = options.map((o, i) => `
+    <div class="stack-item" data-i="${i}">
+      <div class="stack-body" style="padding-top:0">
+        <div class="stack-grid">
+          <div class="field wide"><label>Service</label><input class="input" data-p="name" value="${esc(o.name || '')}"></div>
+          <div class="field"><label>Price £</label><input class="input" data-p="price" type="number" min="0" step="1" placeholder="not offered" value="${esc(priceValue(o))}"></div>
+          <div class="field wide"><label>What to tell the customer</label><input class="input" data-p="note" value="${esc(o.note || '')}"></div>
+        </div>
+      </div>
+    </div>`).join('');
+
+  $$('#postRows [data-p]').forEach((input) =>
+    input.addEventListener('input', () => {
+      const i = Number(input.closest('.stack-item').dataset.i);
+      const f = input.dataset.p;
+      // Empty stays empty, for the same reason it does on a product: Number('')
+      // is 0, and 0 here is a promise to post it for nothing.
+      options[i][f] = f === 'price'
+        ? (input.value.trim() === '' ? null : Number(input.value))
+        : input.value;
+    }));
+}
+
+function renderShop() {
+  if (!$('#productRows')) return;
+  renderShopState();
+  renderOrders();
+  renderProducts();
+
+  const shop = state.data.shop || {};
+  renderPostage();
+  $('#shDispatch').value = shop.dispatchNote || '';
+  $('#shReturnsDays').value = shop.returnsDays ?? 14;
+  $('#shReturnsNote').value = shop.returnsNote || '';
+}
+
+$('#productsSave')?.addEventListener('click', async () => {
+  const msg = $('#productsMsg');
+  try {
+    await api('/api/admin/products', { method: 'PUT', body: JSON.stringify({ products: state.draftProducts }) });
+    await refresh();
+    flash(msg, 'Saved. The shop now shows exactly what is priced, in stock and live.', 'ok');
+  } catch (err) {
+    flash(msg, err.message, 'error');
+  }
+});
+
+$('#productsReset')?.addEventListener('click', () => {
+  state.draftProducts = structuredClone(state.data.products || []);
+  renderProducts();
+});
+
+$('#shopSave')?.addEventListener('click', async () => {
+  const msg = $('#shopMsg');
+  try {
+    await api('/api/admin/shop', {
+      method: 'PUT',
+      body: JSON.stringify({
+        postageOptions: state.draftPostage || [],
+        dispatchNote: $('#shDispatch').value,
+        returnsDays: $('#shReturnsDays').value,
+        returnsNote: $('#shReturnsNote').value,
+      }),
+    });
+    await refresh();
+    flash(msg, 'Postage, dispatch and returns saved.', 'ok');
+  } catch (err) {
+    flash(msg, err.message, 'error');
+  }
+});
+
 /* -------------------------------------------------------------- alerts */
 
 function urlBase64ToUint8Array(base64) {
@@ -1483,6 +1747,9 @@ function connectLive() {
     dot.textContent = 'Live';
   });
   source.addEventListener('bookings-changed', () => refresh().catch(() => {}));
+  // An order paid for while she has the dashboard open should appear without
+  // her reloading, exactly as a booking does.
+  source.addEventListener('orders-changed', () => refresh().catch(() => {}));
   source.addEventListener('notification', () => {
     if (state.view === 'alerts') loadAlerts().catch(() => {});
   });
