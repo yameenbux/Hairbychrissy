@@ -666,7 +666,9 @@ making, and you can edit it.
 2. **What to charge for 1st and 2nd Class** — what Royal Mail charges you for a
    packed brush, plus the packaging. One of the two is enough to open the shop;
    both gives the customer the choice between paying more to get it sooner.
-3. **How many of each you actually have.**
+3. ~~How many of each you actually have.~~ **Done — 50 of each**, already in.
+   It counts itself down as orders are paid for, and you can correct it in the
+   dashboard whenever you do a stock take.
 4. **Better photographs.** The ones on there now are frames pulled out of your
    two videos. They are honest and they will do, but one of them was filmed
    over the boxes on the floor and it looks it. Ten minutes with your phone —
@@ -730,8 +732,8 @@ Prices are done. What is left:
 8. A domain, if you have one, so the alert emails come from you rather than a
    shared address — it keeps them out of spam
 9. **The shop numbers** — price of each brush, what 1st and 2nd Class postage
-   should cost, and how many you have. See section 23. The shop stays shut
-   until those are in
+   should cost. Stock is in — 50 of each. See section 23. The shop stays shut
+   until the prices are set
 
 Everything on your side of the email setup is done. What's outstanding is on
 the server: a Resend key and your address in the private settings. Fifteen
