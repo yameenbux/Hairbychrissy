@@ -216,6 +216,11 @@ export function createShop({ site, live, api, photos = [] }) {
     basketBox.querySelector('#basketPostageLabel').textContent = chosen ? chosen.name : 'Delivery';
     basketBox.querySelector('#basketPostage').textContent = money(post);
     basketBox.querySelector('#basketTotal').textContent = money(total);
+
+    // The same figure beside the pay button, for the narrow screens where the
+    // summary has scrolled out of sight by the time somebody is ready to pay.
+    const payTotal = basketBox.querySelector('#payTotal');
+    if (payTotal) payTotal.textContent = money(total);
   }
 
   function setQty(id, qty) {

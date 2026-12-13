@@ -1174,6 +1174,29 @@ a { color: inherit; text-decoration: none; }
    so it gets the full width rather than half a row with a gap beside it. */
 .pay-options:has(.pay-option:only-child) { grid-template-columns: 1fr; }
 
+.pay-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-top: var(--stack);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.pay-total-label {
+  font-size: var(--t-xs);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--espresso-70);
+}
+
+.pay-total-value { font-family: var(--wordmark); font-size: var(--t-lg); line-height: 1; }
+
+/* Above 1200px the summary is beside the form and in view, so this would just
+   be the same number twice on one screen. */
+@media (min-width: 1200px) { .pay-total { display: none; } }
+
 .shop-pay { width: 100%; margin-top: var(--s-2); }
 .shop-fineprint { margin-top: var(--s-2); }
 
@@ -1264,7 +1287,10 @@ a { color: inherit; text-decoration: none; }
   /* The sticky summary goes first on a narrow screen: somebody wants to see
      what they are about to pay before they start typing an address. */
   .shop-checkout { grid-template-columns: minmax(0, 1fr); }
-  .shop-summary { order: -1; position: static; }
+  /* Two classes, so this beats the plain `.summary { position: sticky }`
+     further down the file: a sticky basket in a single-column layout pins
+     itself over the delivery form instead of scrolling away above it. */
+  .shop-checkout .shop-summary { order: -1; position: static; }
 }
 
 @media (max-width: 680px) {
@@ -1992,8 +2018,8 @@ a { color: inherit; text-decoration: none; }
 .mobile-summary { display: none; }
 @media (max-width: 1100px) {
   .booking-grid { grid-template-columns: 1fr; }
-  .summary { position: static; display: none; }
-  body[data-step='4'] .summary { display: block; }
+  .booking-grid .summary { position: static; display: none; }
+  body[data-step='4'] .booking-grid .summary { display: block; }
   .mobile-summary {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
     background: var(--paper);
